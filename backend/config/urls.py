@@ -26,5 +26,9 @@ urlpatterns = [
         "api/v1/",
         include("vendors.urls"),
     ),
+    path(
+        "api/v1/",
+        include("invoices.urls"),
+    ),
 ]
 
