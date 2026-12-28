@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     'organizations',
     'vendors',
     'invoices',
+    'approvals',
 ]
 
 MIDDLEWARE = [
