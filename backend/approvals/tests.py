@@ -11,6 +11,9 @@ from invoices.models import Invoice
 from approvals.models import Approval
 from approvals.services import process_approval
 
+from rest_framework import status
+from rest_framework.test import APITestCase
+from django.urls import reverse
 
 class ApprovalWorkflowServiceTests(TestCase):
 
@@ -299,4 +302,254 @@ class ApprovalWorkflowServiceTests(TestCase):
 
         self.assertFalse(
             Approval.objects.filter(invoice=self.invoice).exists()
+        )
+
+
+class ApprovalAPITests(APITestCase):
+
+    def setUp(self):
+        self.organization = Organization.objects.create(
+            name="Approval API Company",
+            registration_number="APP-API-001",
+            email="approval-api@example.com",
+            phone_number="+971500000002",
+            address="Dubai, UAE",
+        )
+
+        self.vendor = Vendor.objects.create(
+            organization=self.organization,
+            name="Approval API Vendor",
+            email="approval-api-vendor@example.com",
+        )
+
+        self.staff = User.objects.create_user(
+            username="api_approval_staff",
+            email="api_approval_staff@example.com",
+            password="TestPassword123!",
+        )
+
+        self.manager = User.objects.create_user(
+            username="api_approval_manager",
+            email="api_approval_manager@example.com",
+            password="TestPassword123!",
+        )
+
+        self.auditor = User.objects.create_user(
+            username="api_approval_auditor",
+            email="api_approval_auditor@example.com",
+            password="TestPassword123!",
+        )
+
+        Membership.objects.create(
+            user=self.staff,
+            organization=self.organization,
+            role=Membership.Role.FINANCE_STAFF,
+        )
+
+        Membership.objects.create(
+            user=self.manager,
+            organization=self.organization,
+            role=Membership.Role.FINANCE_MANAGER,
+        )
+
+        Membership.objects.create(
+            user=self.auditor,
+            organization=self.organization,
+            role=Membership.Role.AUDITOR,
+        )
+
+        self.invoice = Invoice.objects.create(
+            organization=self.organization,
+            vendor=self.vendor,
+            invoice_number="APP-API-INV-001",
+            invoice_date=date(2026, 12, 27),
+            due_date=date(2027, 1, 27),
+            created_by=self.staff,
+        )
+
+    def get_url(self, action):
+        return reverse(
+            f"invoice-{action}",
+            kwargs={
+                "organization_id": self.organization.id,
+                "invoice_id": self.invoice.id,
+            },
+        )
+
+    def perform_api_action(
+        self,
+        action,
+        user,
+        comments="",
+    ):
+        self.client.force_authenticate(user=user)
+
+        return self.client.post(
+            self.get_url(action),
+            {"comments": comments},
+            format="json",
+        )
+
+    def test_staff_can_submit_invoice(self):
+        response = self.perform_api_action(
+            "submit",
+            self.staff,
+            "Submitted through API.",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.invoice.refresh_from_db()
+
+        self.assertEqual(
+            self.invoice.approval_status,
+            Invoice.ApprovalStatus.SUBMITTED,
+        )
+
+        self.assertEqual(
+            Approval.objects.filter(
+                invoice=self.invoice,
+            ).count(),
+            1,
+        )
+
+    def test_manager_can_start_review(self):
+        self.perform_api_action("submit", self.staff)
+
+        response = self.perform_api_action(
+            "start-review",
+            self.manager,
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.invoice.refresh_from_db()
+
+        self.assertEqual(
+            self.invoice.approval_status,
+            Invoice.ApprovalStatus.UNDER_REVIEW,
+        )
+
+    def test_manager_can_approve_invoice(self):
+        self.perform_api_action("submit", self.staff)
+        self.perform_api_action("start-review", self.manager)
+
+        response = self.perform_api_action(
+            "approve",
+            self.manager,
+            "Approved through API.",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.invoice.refresh_from_db()
+
+        self.assertEqual(
+            self.invoice.approval_status,
+            Invoice.ApprovalStatus.APPROVED,
+        )
+
+    def test_manager_can_reject_invoice(self):
+        self.perform_api_action("submit", self.staff)
+        self.perform_api_action("start-review", self.manager)
+
+        response = self.perform_api_action(
+            "reject",
+            self.manager,
+            "Correction required.",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.invoice.refresh_from_db()
+
+        self.assertEqual(
+            self.invoice.approval_status,
+            Invoice.ApprovalStatus.REJECTED,
+        )
+
+    def test_staff_cannot_start_review(self):
+        self.perform_api_action("submit", self.staff)
+
+        response = self.perform_api_action(
+            "start-review",
+            self.staff,
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_auditor_cannot_submit_invoice(self):
+        response = self.perform_api_action(
+            "submit",
+            self.auditor,
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_cannot_approve_invoice_before_review(self):
+        response = self.perform_api_action(
+            "approve",
+            self.manager,
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_unauthenticated_user_cannot_submit(self):
+        response = self.client.post(
+            self.get_url("submit"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_approval_history_response_contains_comments(self):
+        response = self.perform_api_action(
+            "submit",
+            self.staff,
+            "Please review this invoice.",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.assertEqual(
+            response.data["action"],
+            Approval.Action.SUBMITTED,
+        )
+
+        self.assertEqual(
+            response.data["comments"],
+            "Please review this invoice.",
+        )
+
+        self.assertEqual(
+            response.data["performed_by_email"],
+            self.staff.email,
         )

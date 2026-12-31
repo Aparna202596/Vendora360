@@ -30,5 +30,9 @@ urlpatterns = [
         "api/v1/",
         include("invoices.urls"),
     ),
+    path(
+        "api/v1/",
+        include("approvals.urls"),
+    ),
 ]
 
