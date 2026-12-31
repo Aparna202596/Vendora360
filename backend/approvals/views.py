@@ -1,4 +1,4 @@
-
+from invoices.models import Invoice
 from django.core.exceptions import (
     PermissionDenied as DjangoPermissionDenied,
     ValidationError as DjangoValidationError,
@@ -91,3 +91,42 @@ class RejectInvoiceView(
     OrganizationInvoiceApprovalActionView
 ):
     action = Approval.Action.REJECTED
+
+
+
+class OrganizationInvoiceApprovalHistoryView(APIView):
+
+    permission_classes = [
+        IsActiveOrganizationMember,
+    ]
+
+    def get(self, request, organization_id, invoice_id):
+
+        invoice = Invoice.objects.filter(
+            id=invoice_id,
+            organization_id=organization_id,
+        ).first()
+
+        if invoice is None:
+            raise ValidationError(
+                "Invoice not found in this organization."
+            )
+
+        approvals = Approval.objects.filter(
+            organization_id=organization_id,
+            invoice_id=invoice.id,
+        ).select_related(
+            "performed_by",
+        ).order_by(
+            "created_at",
+        )
+
+        serializer = ApprovalHistorySerializer(
+            approvals,
+            many=True,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )

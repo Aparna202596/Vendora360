@@ -553,3 +553,150 @@ class ApprovalAPITests(APITestCase):
             response.data["performed_by_email"],
             self.staff.email,
         )
+
+    def test_member_can_retrieve_approval_history(self):
+        self.perform_api_action("submit", self.staff)
+
+        response = self.client.get(
+            reverse(
+                "invoice-approval-history",
+                kwargs={
+                    "organization_id": self.organization.id,
+                    "invoice_id": self.invoice.id,
+                },
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.assertEqual(len(response.data), 1)
+
+        self.assertEqual(
+            response.data[0]["action"],
+            Approval.Action.SUBMITTED,
+        )
+
+        self.assertEqual(
+            response.data[0]["performed_by_email"],
+            self.staff.email,
+        )
+
+    def test_approval_history_is_chronological(self):
+        self.perform_api_action("submit", self.staff)
+        self.perform_api_action("start-review", self.manager)
+        self.perform_api_action("approve", self.manager)
+
+        response = self.client.get(
+            reverse(
+                "invoice-approval-history",
+                kwargs={
+                    "organization_id": self.organization.id,
+                    "invoice_id": self.invoice.id,
+                },
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        actions = [
+            item["action"]
+            for item in response.data
+        ]
+
+        self.assertEqual(
+            actions,
+            [
+                Approval.Action.SUBMITTED,
+                Approval.Action.UNDER_REVIEW,
+                Approval.Action.APPROVED,
+            ],
+        )
+
+    def test_non_member_cannot_retrieve_approval_history(self):
+        outsider = User.objects.create_user(
+            username="approval_outsider",
+            email="approval_outsider@example.com",
+            password="TestPassword123!",
+        )
+
+        self.client.force_authenticate(user=outsider)
+
+        response = self.client.get(
+            reverse(
+                "invoice-approval-history",
+                kwargs={
+                    "organization_id": self.organization.id,
+                    "invoice_id": self.invoice.id,
+                },
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_cannot_retrieve_history_from_another_organization(self):
+        other_organization = Organization.objects.create(
+            name="Another Approval API Company",
+            registration_number="APP-API-002",
+            email="another-approval-api@example.com",
+            phone_number="+971500000003",
+            address="Abu Dhabi, UAE",
+        )
+
+        other_vendor = Vendor.objects.create(
+            organization=other_organization,
+            name="Another Approval API Vendor",
+            email="another-vendor@example.com",
+        )
+
+        other_invoice = Invoice.objects.create(
+            organization=other_organization,
+            vendor=other_vendor,
+            invoice_number="APP-API-INV-002",
+            invoice_date=date(2026, 12, 27),
+            due_date=date(2027, 1, 27),
+            created_by=self.staff,
+        )
+
+        self.client.force_authenticate(user=self.staff)
+
+        response = self.client.get(
+            reverse(
+                "invoice-approval-history",
+                kwargs={
+                    "organization_id": self.organization.id,
+                    "invoice_id": other_invoice.id,
+                },
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_nonexistent_invoice_returns_400(self):
+        self.client.force_authenticate(user=self.staff)
+
+        response = self.client.get(
+            reverse(
+                "invoice-approval-history",
+                kwargs={
+                    "organization_id": self.organization.id,
+                    "invoice_id": "00000000-0000-0000-0000-000000000000",
+                },
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )

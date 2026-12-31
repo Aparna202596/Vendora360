@@ -6,6 +6,7 @@ from .views import (
     StartInvoiceReviewView,
     ApproveInvoiceView,
     RejectInvoiceView,
+    OrganizationInvoiceApprovalHistoryView,
 )
 
 
@@ -29,5 +30,10 @@ urlpatterns = [
         "organizations/<uuid:organization_id>/invoices/<uuid:invoice_id>/reject/",
         RejectInvoiceView.as_view(),
         name="invoice-reject",
+    ),
+    path(
+        "organizations/<uuid:organization_id>/invoices/<uuid:invoice_id>/approvals/",
+        OrganizationInvoiceApprovalHistoryView.as_view(),
+        name="invoice-approval-history",
     ),
 ]
